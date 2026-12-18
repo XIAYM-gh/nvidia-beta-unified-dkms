@@ -1,0 +1,67 @@
+name: Update AUR package
+
+on:
+  schedule:
+    - cron: '43 */12 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-nvidia-beta-unified-dkms
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Sync PKGBUILD and .SRCINFO from upstream AUR packages
+        run: python3 scripts/update.py
+
+      - name: Commit to GitHub
+        run: |
+          set -euo pipefail
+          if [[ -z "$(git status --porcelain)" ]]; then
+            echo 'No package update'
+            exit 0
+          fi
+          version="$(sed -n 's/^pkgver=//p' PKGBUILD)-$(sed -n 's/^pkgrel=//p' PKGBUILD)"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m "nvidia-beta-unified-dkms ${version}"
+          git push
+
+      - name: Push to AUR
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${AUR_SSH_KEY:-}" ]]; then
+            echo 'AUR_SSH_KEY secret is not configured' >&2
+            exit 1
+          fi
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$AUR_SSH_KEY" > "$HOME/.ssh/aur"
+          chmod 600 "$HOME/.ssh/aur"
+          printf '%s\n' 'aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN' > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/aur -o IdentitiesOnly=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o BatchMode=yes"
+          rm -rf /tmp/aur-pkg
+          git clone ssh://aur@aur.archlinux.org/nvidia-beta-unified-dkms.git /tmp/aur-pkg
+          cp -f PKGBUILD .SRCINFO *.patch *.conf *.rules *.sysusers *.sh *.install /tmp/aur-pkg/
+          cd /tmp/aur-pkg
+          git config user.name 'XIAYM'
+          git config user.email 'xiaym123@qq.com'
+          if [[ -z "$(git status --porcelain)" ]]; then
+            echo 'AUR already up to date'
+            exit 0
+          fi
+          version="$(sed -n 's/^pkgver=//p' PKGBUILD)-$(sed -n 's/^pkgrel=//p' PKGBUILD)"
+          git add -A
+          git commit -m "nvidia-beta-unified-dkms ${version}"
+          git push origin HEAD:master
